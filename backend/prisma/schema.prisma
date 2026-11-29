@@ -58,6 +58,7 @@ model User {
   banned    Boolean  @default(false)
   bannedAt  DateTime? @db.Timestamptz(6)
   isAdmin   Boolean  @default(false)
+  deletedAt DateTime? @db.Timestamptz(6)
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
 

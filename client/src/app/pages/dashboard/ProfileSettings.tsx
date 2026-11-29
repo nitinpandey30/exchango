@@ -9,14 +9,26 @@ import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { format } from 'date-fns';
 import { useNavigate } from 'react-router-dom';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog';
 
 export default function ProfileSettings() {
-  const { user, logout } = useAuth();
+  const { user, logout, setUser } = useAuth();
   const navigate = useNavigate();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   const handleLogout = () => {
     logout();
@@ -40,6 +52,30 @@ export default function ProfileSettings() {
       toast.error(err.response?.data?.message || 'Failed to update password');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const deleteAccount = async () => {
+    if (deleteConfirmation !== 'DELETE') return;
+
+    setDeleting(true);
+    try {
+      await api.delete('/users/account', {
+        data: {
+          confirmation: deleteConfirmation,
+          ...(deletePassword ? { currentPassword: deletePassword } : {}),
+        },
+      });
+
+      localStorage.removeItem('token');
+      sessionStorage.clear();
+      setUser(null);
+      toast.success('Your account has been deleted');
+      navigate('/', { replace: true });
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to delete account');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -127,9 +163,65 @@ export default function ProfileSettings() {
             <p className="text-sm font-medium">Delete your account</p>
             <p className="text-xs text-muted-foreground mt-0.5">This permanently removes your profile, skills, and reviews.</p>
           </div>
-          <Button variant="destructive" disabled>Coming soon</Button>
+          <Button variant="destructive" onClick={() => setDeleteOpen(true)}>
+            Delete account
+          </Button>
         </div>
       </Card>
+
+      <Dialog open={deleteOpen} onOpenChange={(open) => {
+        if (!deleting) setDeleteOpen(open);
+        if (!open) {
+          setDeleteConfirmation('');
+          setDeletePassword('');
+        }
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="text-destructive">Delete your account?</DialogTitle>
+            <DialogDescription>
+              This action is permanent. Your profile and account-owned data will be removed or anonymized, and you will be signed out of all existing sessions.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-muted-foreground">
+              Shared session history may be retained in anonymized form so other participants’ records remain intact.
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="delete-confirmation">Type DELETE to confirm</Label>
+              <Input
+                id="delete-confirmation"
+                value={deleteConfirmation}
+                onChange={(e) => setDeleteConfirmation(e.target.value)}
+                autoComplete="off"
+                disabled={deleting}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="delete-password">Current password (if your account has one)</Label>
+              <Input
+                id="delete-password"
+                type="password"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                autoComplete="current-password"
+                disabled={deleting}
+              />
+              <p className="text-xs text-muted-foreground">Google sign-in accounts can leave this blank.</p>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteOpen(false)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={deleteAccount} disabled={deleting || deleteConfirmation !== 'DELETE'}>
+              {deleting ? 'Deleting...' : 'Permanently delete account'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

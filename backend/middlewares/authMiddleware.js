@@ -22,13 +22,16 @@ export const verifyJWT = async (req, res, next) => {
     try {
       const user = await prisma.user.findUnique({
         where: { id: payload.id },
-        select: { id: true, banned: true }
+        select: { id: true, banned: true, deletedAt: true }
       });
       if (!user) {
         return res.status(401).json(new ApiResponse(401, null, "Account no longer exists"));
       }
       if (user.banned) {
         return res.status(403).json(new ApiResponse(403, null, "Your account has been suspended"));
+      }
+      if (user.deletedAt) {
+        return res.status(401).json(new ApiResponse(401, null, "Account no longer exists"));
       }
     } catch (dbError) {
       return res.status(500).json(new ApiResponse(500, null, "Internal Server Error"));

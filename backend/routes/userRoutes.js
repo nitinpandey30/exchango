@@ -1,6 +1,6 @@
 import express from 'express';
 import { body, validationResult } from 'express-validator';
-import { getProfile, updateProfile, getPublicProfile, changePassword } from '../controllers/userController.js';
+import { getProfile, updateProfile, getPublicProfile, changePassword, deleteAccount } from '../controllers/userController.js';
 import { verifyJWT } from '../middlewares/authMiddleware.js';
 import { updateProfileValidation, userIdParamValidation } from '../middlewares/validation.js';
 
@@ -21,6 +21,7 @@ const changePasswordValidation = [
 router.get('/profile', verifyJWT, getProfile);
 router.put('/profile', verifyJWT, updateProfileValidation, updateProfile);
 router.put('/profile/password', verifyJWT, changePasswordValidation, changePassword);
+router.delete('/account', verifyJWT, deleteAccount);
 router.get('/:userId/public', verifyJWT, userIdParamValidation, getPublicProfile);
 
 export default router;
