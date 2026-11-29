@@ -1,0 +1,12 @@
+node_modules
+guidelines
+.env
+.env.example
+.DS_Store
+
+# Build output
+dist
+
+# Local agent config
+.agents
+.claude
