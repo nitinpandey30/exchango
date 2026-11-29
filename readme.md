@@ -1,160 +1,191 @@
-# Peersy - Student Skill Barter System
+# Exchango
 
-Peersy is a peer-to-peer skill exchange platform designed for students. It facilitates the sharing of knowledge without monetary transactions, allowing users to teach a skill they possess in exchange for learning something new.
+Exchango is a peer-to-peer learning platform where people teach skills, learn from other members, and arrange structured one-to-one sessions. Sessions support barter or platform credits, scheduling, messaging, notifications, reviews, availability management, and LiveKit video meetings.
 
-![Peersy Banner](client/src/assets/banner.svg)
+## Features
 
-## 🚀 Features
+- Email/password and Google OAuth authentication.
+- Profiles with biographies, avatars, teaching skills, learning skills, and availability.
+- Skill search with filtering and pagination.
+- Session requests, time proposals, scheduling, barter, and credit escrow/settlement.
+- Session chat, unread counts, notifications, and reviews.
+- LiveKit audio/video meetings with screen sharing, in-room chat, and timing.
+- Teacher no-show reports with administrator review, warnings, and bans.
+- Admin dashboard and an RSS skills feed.
 
--   **User Authentication**: Secure sign-up and login with JWT and Google OAuth integration.
--   **Skill Management**: Users can list skills they can teach and skills they want to learn.
--   **Smart Matching**: The system suggests potential barter partners based on complementary skills.
--   **Real-time Communication**: Integrated chat and video conferencing for seamless sessions.
--   **Session Scheduling**: Organize and manage learning sessions efficiently.
--   **Reputation System**: Rate and review partners to build trust within the community.
--   **Dashboard**: A personalized hub for managing sessions, requests, and progress.
--   **Modern UI**: A clean, responsive interface built with React and Tailwind CSS v4.
+## Technology stack
 
-## 🛠️ Tech Stack
+- **Frontend:** React 18, TypeScript, Vite, React Router, Tailwind CSS, Radix UI, Axios, LiveKit React components, LiveKit Client, Recharts, React Hook Form, date-fns, Lucide, and Sonner.
+- **Backend:** Node.js, Express 5, ES modules, Prisma 7, PostgreSQL, JWT, bcrypt, Passport Google OAuth, LiveKit Server SDK, Resend, Helmet, CORS, rate limiting, and express-validator.
+- **Database:** PostgreSQL managed through Prisma schema and committed migrations.
+- **Deployment:** Vercel-compatible frontend and Node/Render-compatible backend.
 
-### Client
--   **Framework**: [React](https://react.dev/) with [Vite](https://vitejs.dev/)
--   **Styling**: [Tailwind CSS v4](https://tailwindcss.com/)
--   **UI Components**: [Radix UI](https://www.radix-ui.com/), [Lucide React](https://lucide.dev/)
--   **State Management**: React Context API
--   **HTTP Client**: Axios
+## Project structure
 
-### Server
--   **Runtime**: [Node.js](https://nodejs.org/)
--   **Framework**: [Express.js](https://expressjs.com/)
--   **Database**: [PostgreSQL](https://www.postgresql.org/) with [Prisma ORM](https://www.prisma.io/)
--   **Authentication**: [Passport.js](https://www.passportjs.org/) (Google Strategy), JWT
--   **Video**: [LiveKit](https://livekit.io/) (open-source, self-hostable)
-
-## 📦 Installation
-
-To get a local copy up and running, follow these simple steps.
-
-### Prerequisites
-
-*   Node.js (v18+ recommended)
-*   PostgreSQL
-*   npm or pnpm
-
-### 1. Clone the repository
-
-```bash
-git clone https://github.com/yourusername/peersy.git
-cd peersy
+```text
+.
+├── client/                    React/Vite frontend
+│   ├── src/app/App.tsx        Routes and protected routes
+│   ├── src/app/context/       Authentication state
+│   ├── src/app/pages/         Public, dashboard, and meeting pages
+│   ├── src/app/components/    Reusable UI and feature components
+│   ├── src/app/services/      Axios API client and services
+│   └── public/                Static assets and SEO files
+├── backend/                   Express API
+│   ├── controllers/           Handlers and business logic
+│   ├── routes/                Routes and validation wiring
+│   ├── middlewares/           JWT, validation, and rate limiting
+│   ├── services/              Credits, mail, notifications, reminders
+│   ├── prisma/                Schema and migrations
+│   ├── db/                    Prisma/PostgreSQL initialization
+│   └── index.js               API entry point
+├── API_DOCUMENTATION.md       API reference
+└── readme.md                  Project documentation
 ```
 
-### 2. Backend Setup
+## Prerequisites
 
-Navigate to the backend directory and install dependencies:
+- Node.js 18 or newer
+- npm or pnpm
+- PostgreSQL
+- LiveKit Cloud or a self-hosted LiveKit server for meetings
+- Google OAuth credentials if Google sign-in is enabled
+- Resend credentials and a verified sender if email is enabled
+
+## Local installation
+
+```bash
+git clone <repository-url>
+cd <repository-directory>
+
+cd backend
+npm install
+
+cd ../client
+npm install
+```
+
+Create `backend/.env` from `backend/.env.example`. The client has no committed `.env.example`; create `client/.env.local` using the variables below.
+
+Run the backend:
 
 ```bash
 cd backend
-npm install
-# or
-pnpm install
+npm run db:generate
+npm run db:migrate:dev
+npm run dev
 ```
 
-Create a `.env` file in the `backend` directory based on the `.env.example` (or use the variables below):
+In another terminal, run the frontend:
 
-```env
-PORT=8000
-DATABASE_URL=postgres://user:password@localhost:5432/peersy_db
-JWT_SECRET=your_long_random_jwt_secret
-GOOGLE_CLIENT_ID=your_google_client_id
-GOOGLE_CLIENT_SECRET=your_google_client_secret
-CLIENT_URL=http://localhost:5173
-
-# LiveKit (required for video sessions) - get from https://cloud.livekit.io
-LIVEKIT_API_KEY=your_livekit_api_key
-LIVEKIT_API_SECRET=your_livekit_api_secret
+```bash
+cd client
+npm run dev
 ```
 
-Run database migrations and generate the Prisma client:
+Defaults are `http://localhost:5173` for the frontend and `http://localhost:8000` for the API.
+
+## Environment variables
+
+### Backend
+
+Use `backend/.env.example` as the source of truth:
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | API port; defaults to `8000`. |
+| `DATABASE_URL` | PostgreSQL connection string. |
+| `JWT_SECRET` | Strong secret for access tokens. |
+| `NODE_ENV` | Runtime mode; production enforces stronger JWT requirements. |
+| `DB_SSL_REJECT_UNAUTHORIZED` | Optional database certificate setting; normally leave enabled. |
+| `CLIENT_URL` | Allowed frontend origin and OAuth redirect destination. |
+| `SITE_URL` | Public URL used by the RSS feed. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Initial administrator bootstrap credentials. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth credentials. |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Server-only LiveKit credentials. |
+| `RESEND_API_KEY`, `MAIL_FROM` | Email provider credentials and sender. |
+
+Never commit real credentials. Configure LiveKit to send its signed webhook to `/api/livekit/webhook` on the deployed API.
+
+### Frontend
+
+Create `client/.env.local`:
+
+```dotenv
+VITE_API_URL=http://localhost:8000/api
+VITE_LIVEKIT_URL=wss://your-livekit-project.livekit.cloud
+```
+
+`VITE_API_URL` includes `/api`; `VITE_LIVEKIT_URL` is the LiveKit WebSocket URL. Never expose LiveKit API secrets in frontend variables.
+
+## Database and Prisma
+
+The Prisma schema models users, skills, sessions, reviews, chat messages, time proposals, availability slots, notifications, session read markers, and no-show reports.
+
+```bash
+cd backend
+npm run db:generate       # Generate Prisma Client
+npm run db:migrate:dev    # Create/apply development migrations
+npm run db:migrate        # Apply committed migrations in deployment
+npm run db:studio         # Open Prisma Studio
+```
+
+Migrations live in `backend/prisma/migrations`. Production should run `db:generate` and `db:migrate` before serving traffic.
+
+## Development commands
+
+Frontend: `npm run dev`, `npm run build`
+
+Backend: `npm run dev`, `npm start`, `npm run db:generate`, `npm run db:migrate:dev`, `npm run db:migrate`, `npm run db:studio`
+
+## Application workflow and roles
+
+1. A user registers or signs in.
+2. The user manages profile, teaching/learning skills, and availability.
+3. A learner finds a skill and requests a teacher session.
+4. The teacher accepts, choosing barter or credits, or participants propose and agree on a time.
+5. A scheduled session opens ten minutes before its start. Both participants receive scoped LiveKit tokens for that session room.
+6. Participants use audio, video, screen sharing, in-room chat, and session controls.
+7. Join/leave events and LiveKit webhooks record timing; credit sessions settle when completed.
+8. Participants review each other. Teachers can submit learner no-show reports for administrator review.
+
+- **Learner:** requests sessions, proposes times, attends, and reviews teachers.
+- **Teacher:** offers skills, accepts requests, hosts sessions, and may report learner no-shows.
+- **Administrator:** reviews platform data and no-show reports and manages bans/warnings.
+
+## Deployment
+
+### Vercel frontend
+
+Deploy `client` as a Vite application and set:
+
+```dotenv
+VITE_API_URL=https://your-api.example.com/api
+VITE_LIVEKIT_URL=wss://your-livekit-project.livekit.cloud
+```
+
+`client/vercel.json` rewrites frontend routes to the SPA entry point.
+
+### Render backend
+
+Deploy `backend` as a Node service with `npm start`. Configure all backend variables and use a PostgreSQL database:
 
 ```bash
 npm run db:generate
 npm run db:migrate
+npm start
 ```
 
-Start the backend server:
+Set `CLIENT_URL` to the Vercel origin and register the LiveKit webhook against the deployed API. `backend/vercel.json` also contains a Vercel Node configuration, but the normal deployment model is an Express Node service.
 
-```bash
-npm run dev
-```
+## Screenshots
 
-The server will start at `http://localhost:8000`.
+No verified product screenshots were found in the repository documentation assets, so this section is intentionally text-only.
 
-### 3. Frontend Setup
+## Future improvements
 
-Open a new terminal, navigate to the client directory, and install dependencies:
-
-```bash
-cd client
-npm install
-# or
-pnpm install
-```
-
-Create a `.env` file in the `client` directory:
-
-```env
-VITE_API_URL=http://localhost:8000/api
-VITE_LIVEKIT_URL=wss://your-project.livekit.cloud
-```
-
-Start the development server:
-
-```bash
-npm run dev
-```
-
-The application will be available at `http://localhost:5173`.
-
-## 📂 Project Structure
-
-```
-barter-system/
-├── backend/                # Express.js API Gateway & Logic
-│   ├── controllers/        # Request handlers (User, Auth, Session, Skill)
-│   ├── db/                 # Database connection config
-│   ├── middlewares/        # Custom middlewares (Auth, Error handling)
-│   ├── models/             # Sequelize models (User, Skill, Session, Review)
-│   ├── routes/             # API route definitions
-│   ├── services/           # Business logic services
-│   ├── utils/              # Utility functions (ApiError, ApiResponse)
-│   ├── index.js            # Server entry point
-│   └── passport.js         # Passport.js strategy configuration
-├── client/                 # React Frontend Application
-│   ├── src/
-│   │   ├── app/
-│   │   │   ├── components/ # Reusable UI components (Navbar, Footer, Shadcn UI)
-│   │   │   ├── context/    # React Context providers (AuthContext)
-│   │   │   ├── pages/      # Application views/pages
-│   │   │   └── services/   # API integration services (Axios)
-│   │   ├── assets/         # Static assets (Images, SVGs)
-│   │   ├── styles/         # Global styles & Tailwind layers
-│   │   └── main.tsx        # React entry point
-│   ├── index.html          # HTML template
-│   ├── postcss.config.mjs  # PostCSS configuration
-│   └── vite.config.ts      # Vite bundler configuration
-└── README.md
-```
-
-## 🤝 Contributing
-
-Contributions make the open-source community such an amazing place to learn, inspire, and create. Any contributions you make are **greatly appreciated**.
-
-1.  Fork the Project
-2.  Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3.  Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4.  Push to the Branch (`git push origin feature/AmazingFeature`)
-5.  Open a Pull Request
-
-## 📄 License
-
-Distributed under the MIT License. See `LICENSE` for more information.
+- Add automated frontend/backend tests and CI.
+- Add stronger meeting reconnection and recovery UX.
+- Add persisted unread state for in-meeting LiveKit chat.
+- Add LiveKit observability and billing reconciliation.
+- Add API versioning and generated client types.
