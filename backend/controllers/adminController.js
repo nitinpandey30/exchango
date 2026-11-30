@@ -81,7 +81,19 @@ const listSessions = asyncHandler(async (req, res) => {
     orderBy: { createdAt: 'desc' },
     take: 100
   });
-  res.json(new ApiResponse(200, sessions, 'Sessions'));
+  const timeoutMinutes = Math.max(1, Number(process.env.LIVEKIT_STUCK_SESSION_TIMEOUT_MINUTES) || 180);
+  const now = Date.now();
+  const monitoredSessions = sessions.map((session) => {
+    const expectedEnd = session.scheduledAt
+      ? new Date(new Date(session.scheduledAt).getTime() + (session.durationMinutes || 60) * 60000)
+      : null;
+    const requiresInvestigation = session.status === 'SCHEDULED'
+      && !session.endedAt
+      && expectedEnd
+      && expectedEnd.getTime() + timeoutMinutes * 60000 < now;
+    return { ...session, requiresInvestigation };
+  });
+  res.json(new ApiResponse(200, monitoredSessions, 'Sessions'));
 });
 
 const listReports = asyncHandler(async (req, res) => {
@@ -109,13 +121,18 @@ const reviewReport = asyncHandler(async (req, res) => {
   const { reportId } = req.params;
   const { approve, note } = req.body;
 
-  const report = await prisma.noShowReport.findUnique({ where: { id: reportId } });
-  if (!report) throw new ApiError(404, 'Report not found');
-  if (report.status !== 'PENDING') throw new ApiError(400, 'Report already reviewed');
-
-  const session = await prisma.session.findUnique({ where: { id: report.sessionId } });
-
   const result = await prisma.$transaction(async (tx) => {
+    // Serialize admin decisions so warning, payout, and settlement can only
+    // be applied by the request that claims the pending report.
+    const lockedReports = await tx.$queryRaw`SELECT * FROM "NoShowReports" WHERE id = ${reportId} FOR UPDATE`;
+    const report = lockedReports[0];
+    if (!report) throw new ApiError(404, 'Report not found');
+    if (report.status !== 'PENDING') throw new ApiError(409, 'Report has already been reviewed');
+
+    const lockedSessions = await tx.$queryRaw`SELECT * FROM "Sessions" WHERE id = ${report.sessionId} FOR UPDATE`;
+    const session = lockedSessions[0];
+    if (!session) throw new ApiError(404, 'Session not found');
+
     const updatedReport = await tx.noShowReport.update({
       where: { id: reportId },
       data: {

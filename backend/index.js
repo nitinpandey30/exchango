@@ -14,7 +14,7 @@ import notificationRoutes from './routes/notificationRoutes.js';
 import availabilityRoutes from './routes/availabilityRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import feedRoutes from './routes/feedRoutes.js';
-import { handleLiveKitWebhook } from './controllers/livekitWebhookController.js';
+import { handleLiveKitWebhook, reconcileLiveKitWebhookEvents } from './controllers/livekitWebhookController.js';
 import swaggerSpec from './swagger.js';
 import { bootstrapAdmin } from './services/adminBootstrap.js';
 import { startReminderScheduler } from './services/sessionReminderService.js';
@@ -76,6 +76,14 @@ connectDB()
   .then(() => {
     bootstrapAdmin();
     startReminderScheduler();
+    // Reconcile durable room_finished events. Database row locks make this
+    // safe when more than one Render instance is running.
+    const liveKitReconciliation = setInterval(() => {
+      reconcileLiveKitWebhookEvents().catch((error) => {
+        console.error('LiveKit reconciliation scan failed:', error.message);
+      });
+    }, 60 * 1000);
+    liveKitReconciliation.unref?.();
   })
   .catch((error) => {
     console.error('FATAL: Failed to connect to the database:', error.message);

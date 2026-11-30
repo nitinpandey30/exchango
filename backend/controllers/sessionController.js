@@ -7,6 +7,17 @@ import { sendSessionRequestEmail, sendSessionScheduledEmail } from '../services/
 import { sessionCost, reserveCredits, settleCredits, refundCredits } from '../services/creditsService.js';
 import { createNotification } from '../services/notificationService.js';
 
+const parseFutureDate = (value, fieldName) => {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new ApiError(400, `Invalid ${fieldName}`);
+  }
+  if (parsed.getTime() <= Date.now()) {
+    throw new ApiError(400, `${fieldName} must be in the future`);
+  }
+  return parsed;
+};
+
 const createSessionRequest = asyncHandler(async (req, res) => {
   const { teacherId, skillId, topic, scheduledAt, durationMinutes, mode } = req.body;
 
@@ -21,8 +32,21 @@ const createSessionRequest = asyncHandler(async (req, res) => {
   if (!teacher) throw new ApiError(404, "Teacher not found");
   if (teacher.banned) throw new ApiError(403, "This user is no longer active on the platform");
 
+  // The selected skill must belong to the selected teacher and represent a
+  // skill they teach. Never trust the client-provided teacher/skill pairing.
+  if (skillId) {
+    const skill = await prisma.skill.findUnique({
+      where: { id: skillId },
+      select: { userId: true, type: true }
+    });
+    if (!skill || skill.userId !== teacher.id || skill.type !== 'TEACH') {
+      throw new ApiError(400, "Invalid teaching skill for this teacher");
+    }
+  }
+
   const duration = durationMinutes || 60;
   const cost = sessionCost(duration);
+  const requestedAt = scheduledAt ? parseFutureDate(scheduledAt, 'scheduled time') : null;
 
   // Escrow credits atomically when the requester chooses a credit-paid session.
   const session = await prisma.$transaction(async (tx) => {
@@ -35,7 +59,7 @@ const createSessionRequest = asyncHandler(async (req, res) => {
         teacherId,
         skillId: skillId || null,
         topic,
-        scheduledAt: scheduledAt ? new Date(scheduledAt) : null,
+        scheduledAt: requestedAt,
         durationMinutes: duration,
         mode: requestedMode,
         status: 'PENDING',
@@ -136,35 +160,45 @@ const acceptSession = asyncHandler(async (req, res) => {
     const { id } = req.params;
     const { mode, scheduledAt } = req.body;
 
-    const session = await prisma.session.findUnique({ where: { id } });
-    if (!session) throw new ApiError(404, "Session not found");
-
-    // Only the teacher (organizer) can accept
-    if (session.teacherId !== req.user.id) {
-        throw new ApiError(403, "Only the teacher can accept this session");
+    if (!scheduledAt) {
+        throw new ApiError(400, "A future scheduled time is required");
     }
-    if (session.status !== 'PENDING') {
-        throw new ApiError(400, "Session is not pending");
-    }
+    const acceptedAt = parseFutureDate(scheduledAt, 'scheduled time');
 
     const finalMode = mode === 'CREDITS' ? 'CREDITS' : 'BARTER';
 
     const updated = await prisma.$transaction(async (tx) => {
+        // Lock the session before checking or changing its state. This makes
+        // concurrent acceptance requests serialize on the same row.
+        const locked = await tx.$queryRaw`SELECT * FROM "Sessions" WHERE id = ${id} FOR UPDATE`;
+        const current = locked[0];
+        if (!current) throw new ApiError(404, "Session not found");
+
+        if (current.teacherId !== req.user.id) {
+            throw new ApiError(403, "Only the teacher can accept this session");
+        }
+        if (current.status !== 'PENDING') {
+            throw new ApiError(409, "Session has already been processed");
+        }
+        if (acceptedAt.getTime() <= Date.now()) {
+            throw new ApiError(400, "Scheduled time must be in the future");
+        }
+
         let creditsReserved = 0;
 
         if (finalMode === 'CREDITS') {
             // If credits were escrowed at request, keep them; otherwise reserve now.
-            if ((session.creditsReserved ?? 0) > 0) {
-                creditsReserved = session.creditsReserved;
+            if ((current.creditsReserved ?? 0) > 0) {
+                creditsReserved = current.creditsReserved;
             } else {
-                const cost = sessionCost(session.durationMinutes);
-                await reserveCredits(tx, { learnerId: session.learnerId, amount: cost });
+                const cost = sessionCost(current.durationMinutes);
+                await reserveCredits(tx, { learnerId: current.learnerId, amount: cost });
                 creditsReserved = cost;
             }
         } else {
             // Switching to barter - refund anything escrowed at request time.
-            if ((session.creditsReserved ?? 0) > 0) {
-                await refundCredits(tx, { session });
+            if ((current.creditsReserved ?? 0) > 0) {
+                await refundCredits(tx, { session: current });
             }
             creditsReserved = 0;
         }
@@ -173,9 +207,9 @@ const acceptSession = asyncHandler(async (req, res) => {
             mode: finalMode,
             status: 'SCHEDULED',
             creditsReserved,
-            meetingLink: `peersy-${session.id}`
+            meetingLink: `peersy-${current.id}`
         };
-        if (scheduledAt) data.scheduledAt = new Date(scheduledAt);
+        data.scheduledAt = acceptedAt;
 
         return tx.session.update({ where: { id }, data });
     });
@@ -195,18 +229,18 @@ const acceptSession = asyncHandler(async (req, res) => {
                 learnerEmail: withParticipants.learner.email,
                 learnerName: withParticipants.learner.name,
                 teacherName: withParticipants.teacher?.name,
-                skillName: withParticipants.skill?.name || session.topic,
+                skillName: withParticipants.skill?.name || updated.topic,
                 scheduledAt: withParticipants.scheduledAt,
                 meetingLink: withParticipants.meetingLink
             });
         }
 
         await createNotification({
-            userId: session.learnerId,
+            userId: updated.learnerId,
             type: 'session_accepted',
             title: 'Session accepted',
             body: `${withParticipants?.teacher?.name || 'Your teacher'} accepted your session${withParticipants?.scheduledAt ? ` for ${new Date(withParticipants.scheduledAt).toLocaleString()}` : ''}.`,
-            link: `/dashboard/session/${session.id}`
+            link: `/dashboard/session/${updated.id}`
         });
     } catch (mailError) {
         console.error('Failed to send scheduled session email:', mailError);
@@ -233,7 +267,9 @@ const updateSessionStatus = asyncHandler(async (req, res) => {
             const locked = await tx.$queryRaw`SELECT * FROM "Sessions" WHERE id = ${id} FOR UPDATE`;
             const current = locked[0];
             if (!current) throw new ApiError(404, "Session not found");
-            if (current.status === 'COMPLETED') throw new ApiError(400, "Session is already completed");
+            if (current.status === 'COMPLETED') {
+                return current;
+            }
             if (current.status === 'CANCELLED') throw new ApiError(400, "Cannot complete a cancelled session");
             // Only scheduled sessions can be completed. This prevents a requester
             // from "completing" a never-scheduled PENDING session to trigger an
@@ -248,11 +284,12 @@ const updateSessionStatus = asyncHandler(async (req, res) => {
                 throw new ApiError(400, "This meeting never started. You can report a no-show or reach out to the other participant instead.");
             }
 
-            // Use server-tracked duration when available, else client report.
-            const actualMinutes = current.actualDurationMinutes
-                ?? (actualDuration && actualDuration > 0 ? Math.round(actualDuration) : null)
-                ?? session.durationMinutes
-                ?? 60;
+            // Financial settlement requires a server-observed room end. The
+            // client-reported duration is intentionally never used.
+            if (!current.endedAt || current.actualDurationMinutes == null) {
+                throw new ApiError(400, "The meeting has not ended yet");
+            }
+            const actualMinutes = current.actualDurationMinutes;
 
             // Settle credits for credit-paid sessions (barter never settles).
             if (current.mode === 'CREDITS') {
@@ -274,15 +311,23 @@ const updateSessionStatus = asyncHandler(async (req, res) => {
     }
 
     if (status === 'CANCELLED') {
-        if (session.status === 'COMPLETED') {
-            throw new ApiError(400, "Cannot cancel a completed session");
-        }
-        if (session.status === 'SCHEDULED') {
-            throw new ApiError(400, "Scheduled sessions cannot be cancelled. Discuss with the other party or report a no-show after the session.");
-        }
         const cancelled = await prisma.$transaction(async (tx) => {
-            if ((session.creditsReserved ?? 0) > 0) {
-                await refundCredits(tx, { session });
+            // Serialize cancellation requests so only the request that sees
+            // the cancellable state can refund the session reserve.
+            const locked = await tx.$queryRaw`SELECT * FROM "Sessions" WHERE id = ${id} FOR UPDATE`;
+            const current = locked[0];
+            if (!current) throw new ApiError(404, "Session not found");
+            if (current.status === 'CANCELLED') {
+                throw new ApiError(409, "Session has already been processed");
+            }
+            if (current.status === 'COMPLETED') {
+                throw new ApiError(400, "Cannot cancel a completed session");
+            }
+            if (current.status === 'SCHEDULED') {
+                throw new ApiError(400, "Scheduled sessions cannot be cancelled. Discuss with the other party or report a no-show after the session.");
+            }
+            if ((current.creditsReserved ?? 0) > 0) {
+                await refundCredits(tx, { session: current });
             }
             return tx.session.update({
                 where: { id },
@@ -329,19 +374,9 @@ const recordLeave = asyncHandler(async (req, res) => {
         throw new ApiError(403, "Not a participant");
     }
 
-    const endedAt = new Date();
-    let actualMinutes = session.actualDurationMinutes;
-    if (session.startedAt) {
-        const ms = endedAt.getTime() - session.startedAt.getTime();
-        actualMinutes = Math.max(1, Math.ceil(ms / 60000));
-    }
-
-    const updated = await prisma.session.update({
-        where: { id },
-        data: { endedAt, actualDurationMinutes: actualMinutes }
-    });
-
-    res.json(new ApiResponse(200, updated, "Leave recorded"));
+    // A participant leaving does not prove that the LiveKit room is empty.
+    // The signed room_finished webhook records the authoritative end time.
+    res.json(new ApiResponse(200, session, "Leave recorded"));
 });
 
 // Organizer (teacher) reports the other party as a no-show.

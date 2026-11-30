@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Star,  MessageSquare, CheckCircle } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -9,21 +9,16 @@ import api from '../../services/api';
 
 export default function SessionReview() {
   const { sessionId } = useParams();
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [rating, setRating] = useState(0);
   const [hoveredRating, setHoveredRating] = useState(0);
   const [comment, setComment] = useState('');
   const [loading, setLoading] = useState(false);
   
-  const durationCompleted = parseInt(searchParams.get('duration') || '0');
-
-  // Mark the session completed so credits settle. Used by both submit and skip.
+  // Completion and credit settlement are performed from the signed LiveKit
+  // room_finished webhook. The browser must not provide financial duration.
   const completeSession = async () => {
-    await api.put(`/sessions/${sessionId}`, {
-      status: 'COMPLETED',
-      actualDuration: durationCompleted
-    });
+    await api.put(`/sessions/${sessionId}`, { status: 'COMPLETED' });
   };
 
   const handleSubmit = async () => {
