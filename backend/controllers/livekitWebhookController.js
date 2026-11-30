@@ -1,5 +1,5 @@
 import { prisma } from '../db/index.js';
-import { WebhookReceiver } from 'livekit-server-sdk';
+import { RoomServiceClient, WebhookReceiver } from 'livekit-server-sdk';
 import { ApiResponse } from '../utils/ApiResponse.js';
 import { settleCredits } from '../services/creditsService.js';
 
@@ -23,7 +23,9 @@ const completeFromEvents = async (tx, sessionId) => {
   const participantStart = events.find((item) => item.eventType === 'participant_joined');
   const roomStart = events.find((item) => item.eventType === 'room_started');
   const finish = events.find((item) => item.eventType === 'room_finished');
-  const startAt = session.startedAt || participantStart?.eventCreatedAt || roomStart?.eventCreatedAt;
+  // `/join` is only a client acknowledgement. Completion requires a signed
+  // LiveKit start event, even if the legacy startedAt column is populated.
+  const startAt = participantStart?.eventCreatedAt || roomStart?.eventCreatedAt;
 
   if (!startAt) return;
   if (!session.startedAt) {
@@ -31,7 +33,8 @@ const completeFromEvents = async (tx, sessionId) => {
   }
   if (!finish || session.endedAt) return;
 
-  const endedAt = finish.eventCreatedAt || new Date();
+  const endedAt = finish.eventCreatedAt;
+  if (!endedAt) return;
   const elapsedMs = endedAt.getTime() - new Date(startAt).getTime();
   if (elapsedMs <= 0) {
     await tx.liveKitWebhookEvent.update({
@@ -106,39 +109,92 @@ const handleLiveKitWebhook = async (req, res) => {
 };
 
 const reconcileLiveKitWebhookEvents = async () => {
-  await prisma.$transaction(async (tx) => {
-    const advisory = await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtext('exchango-livekit-reconciliation')) AS locked`;
-    if (!advisory[0]?.locked) return;
+  const advisory = await prisma.$queryRaw`SELECT pg_try_advisory_lock(hashtext('exchango-livekit-reconciliation')) AS locked`;
+  if (!advisory[0]?.locked) return;
 
-    const pending = await tx.liveKitWebhookEvent.findMany({
+  try {
+    const pending = await prisma.liveKitWebhookEvent.findMany({
       where: { eventType: 'room_finished', quarantinedAt: null, session: { status: 'SCHEDULED' } },
       select: { sessionId: true },
       distinct: ['sessionId'],
       take: 100
     });
+
     for (const item of pending) {
-      await completeFromEvents(tx, item.sessionId);
+      await prisma.$transaction((tx) => completeFromEvents(tx, item.sessionId));
     }
 
     const timeoutMinutes = Math.max(1, Number(process.env.LIVEKIT_STUCK_SESSION_TIMEOUT_MINUTES) || 180);
     const cutoff = new Date(Date.now() - timeoutMinutes * 60 * 1000);
-    const overdue = await tx.session.findMany({
-      where: { status: 'SCHEDULED', scheduledAt: { lt: cutoff }, endedAt: null },
+    const overdue = await prisma.session.findMany({
+      where: {
+        status: 'SCHEDULED',
+        startedAt: { not: null },
+        scheduledAt: { lt: cutoff },
+        endedAt: null,
+        liveKitWebhookEvents: {
+          some: {
+            eventType: { in: ['room_started', 'participant_joined'] },
+            quarantinedAt: null
+          }
+        }
+      },
+      select: { id: true, scheduledAt: true, startedAt: true, durationMinutes: true },
+      take: 100
+    });
+
+    const liveKitUrl = process.env.LIVEKIT_URL;
+    const apiKey = process.env.LIVEKIT_API_KEY;
+    const apiSecret = process.env.LIVEKIT_API_SECRET;
+    if (liveKitUrl && apiKey && apiSecret) {
+      const roomService = new RoomServiceClient(liveKitUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'), apiKey, apiSecret);
+      for (const session of overdue) {
+        const roomName = `peersy-${session.id}`;
+        const activeRooms = await roomService.listRooms([roomName]);
+        const expectedEnd = new Date(new Date(session.scheduledAt).getTime() + (session.durationMinutes || 60) * 60000);
+        if (activeRooms.length === 0 && expectedEnd < cutoff) {
+          await prisma.$transaction(async (tx) => {
+            const locked = await tx.$queryRaw`SELECT * FROM "Sessions" WHERE id = ${session.id} FOR UPDATE`;
+            const current = locked[0];
+            if (!current || current.status !== 'SCHEDULED' || current.endedAt) return;
+
+            // An inactive room proves the room is no longer active, but does
+            // not provide its actual end timestamp. Preserve the session for
+            // admin investigation instead of guessing duration or settling.
+            await tx.liveKitWebhookEvent.upsert({
+              where: { eventId: `reconciliation:missing-end:${session.id}` },
+              create: {
+                eventId: `reconciliation:missing-end:${session.id}`,
+                sessionId: session.id,
+                eventType: 'reconciliation_quarantine',
+                quarantinedAt: new Date(),
+                quarantineReason: 'Room inactive but no valid room_finished timestamp'
+              },
+              update: {}
+            });
+          });
+        }
+      }
+    }
+
+    const neverStarted = await prisma.session.findMany({
+      where: { status: 'SCHEDULED', startedAt: null, scheduledAt: { lt: cutoff }, endedAt: null },
       select: { id: true, scheduledAt: true, durationMinutes: true },
       take: 100
     });
-    for (const session of overdue) {
+    for (const session of [...neverStarted]) {
       const expectedEnd = new Date(new Date(session.scheduledAt).getTime() + (session.durationMinutes || 60) * 60000);
       if (expectedEnd < cutoff) {
-        console.error('LiveKit session appears stuck without room_finished', {
-          sessionId: session.id,
-          scheduledAt: session.scheduledAt,
-          expectedEnd,
-          timeoutMinutes
-        });
+        console.error('LiveKit session never started and requires investigation', { sessionId: session.id, scheduledAt: session.scheduledAt });
       }
     }
-  });
+
+    if (!liveKitUrl || !apiKey || !apiSecret) {
+      console.error('LiveKit reconciliation skipped active-room checks: LIVEKIT_URL/API credentials are not configured');
+    }
+  } finally {
+    await prisma.$queryRaw`SELECT pg_advisory_unlock(hashtext('exchango-livekit-reconciliation'))`;
+  }
 };
 
 export { handleLiveKitWebhook, reconcileLiveKitWebhookEvents };

@@ -103,6 +103,7 @@ Use `backend/.env.example` as the source of truth:
 | `SITE_URL` | Public URL used by the RSS feed. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Initial administrator bootstrap credentials. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth credentials. |
+| `LIVEKIT_URL` | LiveKit WebSocket URL; the backend converts it to the HTTPS room-service URL for reconciliation. |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Server-only LiveKit credentials. |
 | `LIVEKIT_STUCK_SESSION_TIMEOUT_MINUTES` | Optional monitoring threshold after expected end; defaults to `180`. It flags incomplete sessions for investigation without settling credits. |
 | `RESEND_API_KEY`, `MAIL_FROM` | Email provider credentials and sender. |
