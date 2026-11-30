@@ -1,9 +1,8 @@
 import { prisma } from '../db/index.js';
 import { WebhookReceiver } from 'livekit-server-sdk';
 import { ApiResponse } from '../utils/ApiResponse.js';
+import { settleCredits } from '../services/creditsService.js';
 
-// LiveKit webhook receiver - verifies requests come from LiveKit.
-// The SDK uses the `Authorization` header (JWT signed with api key/secret).
 let receiver = null;
 const getReceiver = () => {
   if (process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET) {
@@ -12,69 +11,134 @@ const getReceiver = () => {
   return receiver;
 };
 
-// LiveKit sends webhooks for room/participant events. We use them to track the
-// real meeting start/end so credit settlement reflects actual elapsed time.
+const completeFromEvents = async (tx, sessionId) => {
+  const locked = await tx.$queryRaw`SELECT * FROM "Sessions" WHERE id = ${sessionId} FOR UPDATE`;
+  const session = locked[0];
+  if (!session || session.status === 'COMPLETED' || session.status !== 'SCHEDULED') return;
+
+  const events = await tx.liveKitWebhookEvent.findMany({
+    where: { sessionId, quarantinedAt: null, eventType: { in: ['room_started', 'participant_joined', 'room_finished'] } },
+    orderBy: { eventCreatedAt: 'asc' }
+  });
+  const participantStart = events.find((item) => item.eventType === 'participant_joined');
+  const roomStart = events.find((item) => item.eventType === 'room_started');
+  const finish = events.find((item) => item.eventType === 'room_finished');
+  const startAt = session.startedAt || participantStart?.eventCreatedAt || roomStart?.eventCreatedAt;
+
+  if (!startAt) return;
+  if (!session.startedAt) {
+    await tx.session.update({ where: { id: sessionId }, data: { startedAt: startAt } });
+  }
+  if (!finish || session.endedAt) return;
+
+  const endedAt = finish.eventCreatedAt || new Date();
+  const elapsedMs = endedAt.getTime() - new Date(startAt).getTime();
+  if (elapsedMs <= 0) {
+    await tx.liveKitWebhookEvent.update({
+      where: { id: finish.id },
+      data: { quarantinedAt: new Date(), quarantineReason: 'room_finished precedes session start' }
+    });
+    console.error('LiveKit event quarantined: finish precedes start', { sessionId, eventId: finish.eventId });
+    return;
+  }
+  const minutes = Math.ceil(elapsedMs / 60000);
+
+  if (session.mode === 'CREDITS') {
+    await settleCredits(tx, { session: { ...session, actualDurationMinutes: minutes } });
+  }
+  await tx.session.update({
+    where: { id: sessionId },
+    data: { status: 'COMPLETED', endedAt, actualDurationMinutes: minutes, creditsReserved: 0 }
+  });
+};
+
 const handleLiveKitWebhook = async (req, res) => {
   const rcv = getReceiver();
-  if (!rcv) {
-    return res.status(503).json({ success: false, message: 'LiveKit webhook not configured' });
-  }
+  if (!rcv) return res.status(503).json({ success: false, message: 'LiveKit webhook not configured' });
 
   let event;
   try {
-    // LiveKit signs with the `Authorization` header. express.raw gives a Buffer,
-    // and the SDK expects a string body. Always await - rejections must not
-    // escape this handler or they crash the process.
     const body = req.body?.toString?.() || '';
-    event = await rcv.receive(body, req.headers['authorization'] || '');
-  } catch (err) {
-    console.error('Invalid LiveKit webhook signature:', err.message);
+    event = await rcv.receive(body, req.headers.authorization || '');
+  } catch (error) {
+    console.error('Invalid LiveKit webhook signature:', error.message);
     return res.status(401).json({ success: false, message: 'Invalid signature' });
   }
 
-  const eventType = event.event;
   const roomName = event.room?.name || '';
-
-  // Room name format: peersy-<sessionId>
   if (!roomName || !roomName.startsWith('peersy-')) {
     return res.json(new ApiResponse(200, { received: true }, 'Ignored'));
   }
-  const sessionId = roomName.replace('peersy-', '');
-
-  // Validate sessionId is a real UUID before querying.
+  const sessionId = roomName.slice('peersy-'.length);
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!uuidRe.test(sessionId)) {
+  if (!uuidRe.test(sessionId) || !event.id) {
     return res.json(new ApiResponse(200, { received: true }, 'Ignored'));
   }
 
+  const eventMilliseconds = Number(event.createdAt) * 1000;
+  const validEventTimestamp = Number.isFinite(eventMilliseconds) && eventMilliseconds > 0;
+  const receivedAt = new Date();
+
   try {
-    if (eventType === 'room_started') {
-      await prisma.session.updateMany({
-        where: { id: sessionId },
-        data: { startedAt: new Date() }
+    await prisma.$transaction(async (tx) => {
+      await tx.liveKitWebhookEvent.create({
+        data: {
+          eventId: event.id,
+          sessionId,
+          eventType: event.event,
+          eventCreatedAt: validEventTimestamp ? new Date(eventMilliseconds) : null,
+          receivedAt,
+          quarantinedAt: validEventTimestamp ? null : receivedAt,
+          quarantineReason: validEventTimestamp ? null : 'missing or invalid LiveKit createdAt'
+        }
       });
-    } else if (eventType === 'participant_joined') {
-      await prisma.session.updateMany({
-        where: { id: sessionId, startedAt: null },
-        data: { startedAt: new Date() }
-      });
-    } else if (eventType === 'room_finished' || eventType === 'participant_left') {
-      const session = await prisma.session.findUnique({ where: { id: sessionId } });
-      if (session && session.startedAt && !session.endedAt) {
-        const endedAt = new Date();
-        const ms = endedAt.getTime() - session.startedAt.getTime();
-        const minutes = Math.max(1, Math.ceil(ms / 60000));
-        await prisma.session.update({
-          where: { id: sessionId },
-          data: { endedAt, actualDurationMinutes: minutes }
+      if (validEventTimestamp) await completeFromEvents(tx, sessionId);
+    });
+  } catch (error) {
+    if (error?.code === 'P2002') {
+      return res.json(new ApiResponse(200, { received: true, duplicate: true }, 'Already processed'));
+    }
+    console.error('LiveKit webhook processing failed:', error);
+    return res.status(500).json({ success: false, message: 'Webhook processing failed' });
+  }
+
+  return res.json(new ApiResponse(200, { received: true, quarantined: !validEventTimestamp }, validEventTimestamp ? 'OK' : 'Quarantined'));
+};
+
+const reconcileLiveKitWebhookEvents = async () => {
+  await prisma.$transaction(async (tx) => {
+    const advisory = await tx.$queryRaw`SELECT pg_try_advisory_xact_lock(hashtext('exchango-livekit-reconciliation')) AS locked`;
+    if (!advisory[0]?.locked) return;
+
+    const pending = await tx.liveKitWebhookEvent.findMany({
+      where: { eventType: 'room_finished', quarantinedAt: null, session: { status: 'SCHEDULED' } },
+      select: { sessionId: true },
+      distinct: ['sessionId'],
+      take: 100
+    });
+    for (const item of pending) {
+      await completeFromEvents(tx, item.sessionId);
+    }
+
+    const timeoutMinutes = Math.max(1, Number(process.env.LIVEKIT_STUCK_SESSION_TIMEOUT_MINUTES) || 180);
+    const cutoff = new Date(Date.now() - timeoutMinutes * 60 * 1000);
+    const overdue = await tx.session.findMany({
+      where: { status: 'SCHEDULED', scheduledAt: { lt: cutoff }, endedAt: null },
+      select: { id: true, scheduledAt: true, durationMinutes: true },
+      take: 100
+    });
+    for (const session of overdue) {
+      const expectedEnd = new Date(new Date(session.scheduledAt).getTime() + (session.durationMinutes || 60) * 60000);
+      if (expectedEnd < cutoff) {
+        console.error('LiveKit session appears stuck without room_finished', {
+          sessionId: session.id,
+          scheduledAt: session.scheduledAt,
+          expectedEnd,
+          timeoutMinutes
         });
       }
     }
-  } catch (error) {
-    console.error('LiveKit webhook handler error:', error);
-  }
-
-  res.json(new ApiResponse(200, { received: true }, 'OK'));
+  });
 };
 
-export { handleLiveKitWebhook };
+export { handleLiveKitWebhook, reconcileLiveKitWebhookEvents };

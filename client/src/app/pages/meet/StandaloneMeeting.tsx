@@ -975,14 +975,8 @@ export default function StandaloneMeeting() {
   const teacherId = session?.teacher?.id;
 
   const handleTeacherLeft = useCallback(() => {
-    if (!endedRef.current) {
-      toast.info(
-        'The teacher ended the session.'
-      );
-
-      endMeeting(true, 'teacher-participant-disconnected');
-    }
-  }, [endMeeting]);
+    toast.info('The teacher left the room. The session will end when the room is empty.');
+  }, []);
 
   if (loading || !user) {
     return <LoadingScreen label="Joining class" />;

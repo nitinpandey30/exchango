@@ -123,8 +123,25 @@ model Session {
   proposals TimeProposal[]
   reads   SessionRead[]
   noShowReport NoShowReport?
+  liveKitWebhookEvents LiveKitWebhookEvent[]
 
   @@map("Sessions")
+}
+
+model LiveKitWebhookEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  eventId       String   @unique @db.VarChar(255)
+  sessionId     String   @db.Uuid
+  eventType     String   @db.VarChar(100)
+  eventCreatedAt DateTime? @db.Timestamptz(6)
+  receivedAt    DateTime @default(now()) @db.Timestamptz(6)
+  quarantinedAt DateTime? @db.Timestamptz(6)
+  quarantineReason String? @db.VarChar(255)
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, eventType])
+  @@map("LiveKitWebhookEvents")
 }
 
 model Review {

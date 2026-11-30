@@ -12,6 +12,7 @@ Exchango is a peer-to-peer learning platform where people teach skills, learn fr
 - LiveKit audio/video meetings with screen sharing, in-room chat, and timing.
 - Teacher no-show reports with administrator review, warnings, and bans.
 - Admin dashboard and an RSS skills feed.
+- Secure account deletion with confirmation, re-authentication, transactional cleanup, and anonymized shared history.
 
 ## Technology stack
 
@@ -45,7 +46,7 @@ Exchango is a peer-to-peer learning platform where people teach skills, learn fr
 
 ## Prerequisites
 
-- Node.js 18 or newer
+- Node.js 20.19.0 or newer (required by Prisma 7)
 - npm or pnpm
 - PostgreSQL
 - LiveKit Cloud or a self-hosted LiveKit server for meetings
@@ -103,6 +104,7 @@ Use `backend/.env.example` as the source of truth:
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Initial administrator bootstrap credentials. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth credentials. |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Server-only LiveKit credentials. |
+| `LIVEKIT_STUCK_SESSION_TIMEOUT_MINUTES` | Optional monitoring threshold after expected end; defaults to `180`. It flags incomplete sessions for investigation without settling credits. |
 | `RESEND_API_KEY`, `MAIL_FROM` | Email provider credentials and sender. |
 
 Never commit real credentials. Configure LiveKit to send its signed webhook to `/api/livekit/webhook` on the deployed API.
@@ -177,10 +179,6 @@ npm start
 ```
 
 Set `CLIENT_URL` to the Vercel origin and register the LiveKit webhook against the deployed API. `backend/vercel.json` also contains a Vercel Node configuration, but the normal deployment model is an Express Node service.
-
-## Screenshots
-
-No verified product screenshots were found in the repository documentation assets, so this section is intentionally text-only.
 
 ## Future improvements
 

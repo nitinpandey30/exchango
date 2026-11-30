@@ -187,7 +187,7 @@ Participant-only. Records the first meeting start time. The session must be sche
 
 ### `POST /sessions/:id/leave`
 
-Participant-only. Records leave time and calculates actual duration from `startedAt` when present.
+Participant-only. Records that the participant left the meeting request. It does not end the session, calculate authoritative duration, or settle credits; completion and settlement are driven by the signed LiveKit `room_finished` webhook.
 
 ### `POST /sessions/:id/no-show`
 

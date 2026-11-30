@@ -184,6 +184,7 @@ export default function AdminPanel() {
                   <p className="text-sm font-medium">{s.topic}</p>
                   <Badge variant="outline" className="text-[10px]">{s.status.toLowerCase()}</Badge>
                   <Badge variant="outline" className="text-[10px]">{s.mode === 'BARTER' ? 'barter' : 'credits'}</Badge>
+                  {s.requiresInvestigation && <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-500">LiveKit investigation</Badge>}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
                   {s.teacher?.name} → {s.learner?.name} · {s.scheduledAt ? format(new Date(s.scheduledAt), 'MMM d, h:mm a') : 'no time'}

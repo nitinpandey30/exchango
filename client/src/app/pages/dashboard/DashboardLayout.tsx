@@ -66,7 +66,9 @@ export default function DashboardLayout() {
     return unsub;
   }, [loadUnread]);
 
-  const navItems = [
+  const isAdmin = Boolean((user as any)?.isAdmin);
+
+  const navItems = isAdmin ? [] : [
     { path: '/dashboard', icon: LayoutDashboard, label: 'Overview' },
     { path: '/dashboard/inbox', icon: Inbox, label: 'Inbox', badge: unread },
     { path: '/dashboard/profile', icon: User, label: 'Skill Profile' },
@@ -74,8 +76,6 @@ export default function DashboardLayout() {
     { path: '/dashboard/sessions', icon: Video, label: 'Sessions' },
     { path: '/dashboard/credits', icon: Coins, label: 'Credits' },
   ];
-
-  const isAdmin = Boolean((user as any)?.isAdmin);
 
   const isActive = (path: string) =>
     path === '/dashboard' ? location.pathname === '/dashboard' : location.pathname.startsWith(path);

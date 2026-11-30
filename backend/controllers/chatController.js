@@ -110,7 +110,7 @@ const proposeTime = asyncHandler(async (req, res) => {
   if (Number.isNaN(parsed.getTime())) {
     throw new ApiError(400, 'Invalid proposed time');
   }
-  if (parsed.getTime() < Date.now()) {
+  if (parsed.getTime() <= Date.now()) {
     throw new ApiError(400, 'Proposed time must be in the future');
   }
 
@@ -159,6 +159,10 @@ const respondToProposal = asyncHandler(async (req, res) => {
 
   const result = await prisma.$transaction(async (tx) => {
     if (accept) {
+      if (!(proposal.proposedAt instanceof Date) || proposal.proposedAt.getTime() <= Date.now()) {
+        throw new ApiError(400, 'Proposed time must be in the future');
+      }
+
       // Mark all other pending proposals declined, accept this one, schedule session.
       await tx.timeProposal.updateMany({
         where: { sessionId, status: 'PENDING' },
