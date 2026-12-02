@@ -14,6 +14,7 @@ import { useAuth } from '../../context/AuthContext';
 import { format } from 'date-fns';
 import { SchedulePicker } from '../../components/SchedulePicker';
 import { downloadICS } from '../../utils/ics';
+import { getSessionDisplayStatus, getSessionEnd, isSessionJoinable } from '../../utils/sessionStatus';
 
 interface Message {
   id: string;
@@ -162,11 +163,12 @@ export default function SessionDetail() {
   } : null;
   const reportAvailable = session?.scheduledAt && now >= reportWindow!.openAt;
 
-  const joinWindow = session?.status === 'SCHEDULED' && session.scheduledAt ? {
+  const displayStatus = session ? getSessionDisplayStatus(session) : null;
+  const joinWindow = displayStatus === 'SCHEDULED' && session?.scheduledAt ? {
     start: new Date(new Date(session.scheduledAt).getTime() - 10 * 60 * 1000),
-    end: new Date(new Date(session.scheduledAt).getTime() + (session.durationMinutes || 60) * 60 * 1000)
+    end: getSessionEnd(session)!
   } : null;
-  const joinAvailable = joinWindow && now >= joinWindow.start && now <= joinWindow.end;
+  const joinAvailable = session ? isSessionJoinable(session, now) : false;
 
   if (loading) {
     return (
@@ -180,7 +182,7 @@ export default function SessionDetail() {
     return <p className="text-muted-foreground">Session not found.</p>;
   }
 
-  const statusText = session.status.toLowerCase();
+  const statusText = displayStatus!.toLowerCase();
 
   return (
     <div className="space-y-6 pb-12">
@@ -194,7 +196,7 @@ export default function SessionDetail() {
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap mb-2">
               <Badge variant="outline" className={`text-xs border-border ${
-                session.status === 'SCHEDULED' ? 'bg-accent/10 text-accent border-accent/20' :
+                displayStatus === 'SCHEDULED' ? 'bg-accent/10 text-accent border-accent/20' :
                 session.status === 'PENDING' ? 'bg-amber-500/10 text-amber-500 border-amber-500/25' :
                 session.status === 'COMPLETED' ? 'text-foreground' : 'text-muted-foreground'
               }`}>{statusText}</Badge>
@@ -240,7 +242,7 @@ export default function SessionDetail() {
             {joinAvailable && (
               <Button onClick={() => window.open(`/meet/${session.id}`, '_blank', 'noopener,noreferrer')}><Video className="w-4 h-4 mr-2" /> Join meeting</Button>
             )}
-            {session.status === 'SCHEDULED' && session.scheduledAt && (
+            {displayStatus === 'SCHEDULED' && session.scheduledAt && (
               <Button variant="outline" onClick={() => downloadICS({
                 topic: session.topic,
                 description: `Exchango session with ${otherPerson?.name}`,
@@ -251,7 +253,7 @@ export default function SessionDetail() {
                 <Calendar className="w-4 h-4 mr-2" /> Add to calendar
               </Button>
             )}
-            {session.status === 'SCHEDULED' && joinWindow && !joinAvailable && now > joinWindow.end && (
+            {displayStatus === 'CLOSED' && (
               <p className="text-xs text-amber-500 flex items-center gap-1.5"><AlertTriangle className="w-3.5 h-3.5" /> Session window has passed</p>
             )}
             {session.status === 'COMPLETED' && !session.myReview && (
@@ -262,7 +264,7 @@ export default function SessionDetail() {
             {session.status === 'COMPLETED' && session.myReview && (
               <p className="text-xs text-accent flex items-center gap-1.5"><Star className="w-3.5 h-3.5" /> You rated {session.myReview.rating}/5</p>
             )}
-            {session.status === 'SCHEDULED' && isTeacher && !session.noShowReportedAt && (
+            {displayStatus === 'SCHEDULED' && isTeacher && !session.noShowReportedAt && (
               reportAvailable ? (
                 <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10" onClick={reportNoShow}>
                   <ShieldAlert className="w-4 h-4 mr-2" /> Report no-show
@@ -287,7 +289,7 @@ export default function SessionDetail() {
         <h3 className="text-[15px] font-semibold tracking-tight mb-4 flex items-center gap-2">
           <Clock className="w-4 h-4 text-accent" /> Schedule a time
         </h3>
-        {session.status === 'PENDING' || session.status === 'SCHEDULED' ? (
+        {displayStatus === 'PENDING' || displayStatus === 'SCHEDULED' ? (
           <>
             <div className="mb-4">
               <SchedulePicker
@@ -331,7 +333,7 @@ export default function SessionDetail() {
             </div>
           </>
         ) : (
-          <p className="text-sm text-muted-foreground">{session.status === 'COMPLETED' ? 'This session is complete.' : 'This session was cancelled.'}</p>
+          <p className="text-sm text-muted-foreground">{displayStatus === 'COMPLETED' ? 'This session is complete.' : displayStatus === 'CLOSED' ? 'This session window has passed.' : 'This session was cancelled.'}</p>
         )}
       </Card>
 

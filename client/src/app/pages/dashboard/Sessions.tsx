@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { format } from 'date-fns';
+import { getSessionDisplayStatus, isSessionJoinable } from '../../utils/sessionStatus';
 
 interface Session {
   id: string;
@@ -49,19 +50,12 @@ export default function Sessions() {
     }
   };
 
-  const canJoinNow = (s: Session) => {
-    if (s.status !== 'SCHEDULED' || !s.scheduledAt) return false;
-    const start = new Date(s.scheduledAt).getTime() - 10 * 60 * 1000;
-    const end = new Date(s.scheduledAt).getTime() + (s.durationMinutes || 60) * 60 * 1000;
-    const now = Date.now();
-    return now >= start && now <= end;
-  };
-
   const statusStyles: Record<string, string> = {
     SCHEDULED: 'bg-accent/10 text-accent border-accent/20',
     PENDING: 'bg-amber-500/10 text-amber-500 border-amber-500/25',
     COMPLETED: 'bg-foreground/5 text-foreground border-foreground/15',
     CANCELLED: 'bg-muted text-muted-foreground border-border',
+    CLOSED: 'bg-muted text-muted-foreground border-border',
   };
 
   if (loading) {
@@ -93,7 +87,8 @@ export default function Sessions() {
           sessions.map((session) => {
             const isRequester = session.learnerId === user?.id;
             const otherPerson = isRequester ? session.teacher : session.learner;
-            const joinable = canJoinNow(session);
+            const displayStatus = getSessionDisplayStatus(session);
+            const joinable = isSessionJoinable(session);
 
             return (
               <Card key={session.id} className="p-5 sm:p-6 border-border bg-card">
@@ -108,8 +103,8 @@ export default function Sessions() {
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap mb-1">
-                        <Badge variant="outline" className={`text-xs ${statusStyles[session.status] || 'border-border text-muted-foreground'}`}>
-                          {session.status.toLowerCase()}
+                        <Badge variant="outline" className={`text-xs ${statusStyles[displayStatus] || 'border-border text-muted-foreground'}`}>
+                          {displayStatus.toLowerCase()}
                         </Badge>
                         <Badge variant="outline" className="text-xs border-border text-muted-foreground">
                           {session.mode === 'BARTER' ? <><Scale className="w-3 h-3 mr-1" /> Barter</> : <><Coins className="w-3 h-3 mr-1" /> Credit-paid</>}
@@ -143,7 +138,7 @@ export default function Sessions() {
                   </div>
 
                   <div className="flex flex-col gap-2 lg:items-end shrink-0">
-                    <Button variant="outline" className="w-full lg:w-auto" onClick={() => navigate(`/dashboard/session/${session.id}`)}>
+                    {displayStatus !== 'CLOSED' && <Button variant="outline" className="w-full lg:w-auto" onClick={() => navigate(`/dashboard/session/${session.id}`)}>
                       <MessageSquare className="w-4 h-4 mr-2" />
                       {session.status === 'PENDING' ? (isRequester ? 'Chat & schedule' : 'Review request') : 'Open session'}
                       {unread[session.id] ? (
@@ -151,13 +146,13 @@ export default function Sessions() {
                           {unread[session.id]}
                         </span>
                       ) : null}
-                    </Button>
+                    </Button>}
                     {joinable && (
                       <Button className="w-full lg:w-auto" onClick={() => window.open(`/meet/${session.id}`, '_blank', 'noopener,noreferrer')}>
                         <Video className="w-4 h-4 mr-2" /> Join meeting
                       </Button>
                     )}
-                    {session.status === 'SCHEDULED' && !joinable && session.scheduledAt && (
+                    {displayStatus === 'SCHEDULED' && !joinable && session.scheduledAt && (
                       <p className="text-xs text-muted-foreground text-center lg:text-right">Join opens 10 min before start</p>
                     )}
                     {session.status === 'COMPLETED' && !session.myReview && (

@@ -7,6 +7,7 @@ import { useAuth } from "../../context/AuthContext";
 import { Link } from 'react-router-dom';
 import api from "../../services/api";
 import { format } from 'date-fns';
+import { getSessionDisplayStatus } from '../../utils/sessionStatus';
 
 interface Session {
   id: string;
@@ -41,11 +42,11 @@ export default function DashboardHome() {
   }, []);
 
   const completedCount = sessions.filter((s) => s.status === 'COMPLETED').length;
-  const scheduledCount = sessions.filter((s) => s.status === 'SCHEDULED').length;
+  const scheduledCount = sessions.filter((s) => getSessionDisplayStatus(s) === 'SCHEDULED').length;
   const pendingCount = sessions.filter((s) => s.status === 'PENDING').length;
   const earnedCount = sessions.filter((s) => s.status === 'COMPLETED' && s.teacherId === user?.id).length * 60;
   const spentCount = sessions.filter((s) => s.status === 'COMPLETED' && s.learnerId === user?.id).length * 60;
-  const upcoming = sessions.find((s) => s.status === 'SCHEDULED');
+  const upcoming = sessions.find((s) => getSessionDisplayStatus(s) === 'SCHEDULED');
   const pending = pendingCount;
   const isTeacher = (s: Session) => s.teacher?.id === user?.id;
 
@@ -195,6 +196,7 @@ export default function DashboardHome() {
               <div className="rounded-lg border border-border divide-y divide-border">
                 {recentSessions.map((s) => {
                   const other = isTeacher(s) ? s.learner?.name : s.teacher?.name;
+                  const displayStatus = getSessionDisplayStatus(s);
                   return (
                     <Link key={s.id} to={`/dashboard/session/${s.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted/40 transition-colors">
                       <div className="min-w-0">
@@ -206,11 +208,11 @@ export default function DashboardHome() {
                       </div>
                       <Badge variant="outline" className={`shrink-0 text-xs ${
                         s.status === 'COMPLETED' ? 'border-accent/30 text-accent' :
-                        s.status === 'SCHEDULED' ? 'border-foreground/20 text-foreground' :
+                        displayStatus === 'SCHEDULED' ? 'border-foreground/20 text-foreground' :
                         s.status === 'PENDING' ? 'border-amber-500/40 text-amber-500' :
                         'border-muted-foreground/30 text-muted-foreground'
                       }`}>
-                        {s.status.toLowerCase()}
+                        {displayStatus.toLowerCase()}
                       </Badge>
                     </Link>
                   );
